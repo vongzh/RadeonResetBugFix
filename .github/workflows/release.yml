@@ -1,0 +1,54 @@
+name: RadeonResetBugFixService CI and Release
+on:
+  push:
+    branches: [dev, main]
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish self-contained Windows x64 executable
+        shell: pwsh
+        run: |
+          $version = '0.0.0-ci'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected vX.Y.Z' }
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          dotnet publish src -c Release -r win-x64 --self-contained true -p:PublishAot=false -p:Version=$version -o dist
+      - name: Test packaged executable
+        run: .\dist\RadeonResetBugFixService.exe self-test
+      - uses: actions/upload-artifact@v6
+        with:
+          name: win-x64
+          path: dist/RadeonResetBugFixService.exe
+          if-no-files-found: error
+          retention-days: 3
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: win-x64
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum RadeonResetBugFixService.exe > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" RadeonResetBugFixService.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "RadeonResetBugFixService $GITHUB_REF_NAME · Windows x64" \
+            --notes "Windows x64 · .NET 10 自包含单文件（非 AOT，未签名）。仅针对 1002:1900 + QEMU 1234:1111。保留虚拟显卡，启用等待 30 秒，禁用等待 15 秒。升级请先停止并移除旧服务，详见安装说明。CI 仅测试设备选择逻辑，未验证此版本的实际重启。下载 RadeonResetBugFixService.exe 后请核对 SHA256SUMS.txt。[安装与卸载说明](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md)"
